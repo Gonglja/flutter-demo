@@ -3,18 +3,26 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'dart:ui';
+import 'dart:math';
+part 'test_pages.dart';
+part 'tetris.dart';
 
 final readTouch = DynamicLibrary.process()
     .lookupFunction<Int32 Function(), int Function()>('next_touch');
 final syncTouch = DynamicLibrary.process()
     .lookupFunction<Void Function(), void Function()>('sync_touch');
-const tabs = ['总览', 'CPU', '内存', '磁盘'];
-const accents = [mint, mint, blue, amber];
+const tabs = ['总览', 'CPU', '内存', '磁盘','动画','列表','方块'];
+const accents = [mint, mint, blue, amber,blue,mint,tetrisAccent];
 int page = 0, selected = 1;
 final readKey = DynamicLibrary.process()
     .lookupFunction<Int32 Function(), int Function()>('next_key');
 
 void keyPress(int code) {
+  if (page == 6) {
+    if (code == 1) { selectPage(0); return; }
+    if ([105,106,103,108,28].contains(code)) { tetrisKey(code); return; }
+  }
+  if(page>=4 && [103,108,28].contains(code)){testAction(code);return;}
   switch (code) {
     case 105:
       selectPage(page - 1); // KEY_LEFT
@@ -35,7 +43,7 @@ void keyPress(int code) {
 Offset? start;
 void selectPage(int n) {
   page = n % tabs.length;
-  if (page != 0) selected = page;
+  if (page > 0 && page < 4) selected = page; dialog=false;
   PlatformDispatcher.instance.scheduleFrame();
 }
 
@@ -60,11 +68,12 @@ void input(Timer timer) {
     start = null;
     if (from == null) continue;
     final d = point - from;
+    if(page>=4 && point.dy<1152 && (dialog || d.dy.abs()>d.dx.abs() || d.distance<35)){ testTap(point,d); continue; }
     if (d.dx.abs() > 75 && d.dx.abs() > d.dy.abs() * 1.4) {
       selectPage(page + (d.dx < 0 ? 1 : -1));
     } else if (d.distance < 35) {
       if (point.dy >= 1152) {
-        selectPage((point.dx ~/ 180).clamp(0, 3));
+        selectPage(((point.dx / (720 / tabs.length)).floor()).clamp(0, tabs.length - 1));
       } else if (page == 0 && point.dy >= 138) {
         selectPage(
           point.dy < 564
@@ -189,7 +198,7 @@ void draw(Duration time) {
     if (f > 0) box(x, y, width * f, 12, color);
   }
 
-  label(['系统监控', '处理器', '内存', '磁盘空间'][page], 36, 33, 42);
+  label(['系统监控', '处理器', '内存', '磁盘空间','动画测试','列表测试','俄罗斯方块'][page], 36, 33, 42);
   box(535, 55, 14, 14, mint);
   label(DateTime.now().toString().substring(11, 19), 684, 43, 28, mint, true);
   label('RV1126B    /    ARM64', 38, 100, 23, muted);
@@ -326,7 +335,7 @@ void draw(Duration time) {
         if (i < details.length) box(62, y + 50, 596, 1, track);
       }
     }
-  } else {
+  } else if (page == 3) {
     for (int i = 0; i < 2; i++) {
       final y = 154.0 + i * 495;
       box(30, y, 660, 468, panel, 28);
@@ -354,14 +363,18 @@ void draw(Duration time) {
       }
     }
   }
+  if(page==4||page==5)drawTests(c,box,label);
+  if(page==6)drawTetris(c,box,label);
   box(0, 1152, 720, 128, panel, 0);
-  for (int i = 0; i < 4; i++) {
-    final x = 180.0 * i;
+  final tabWidth = 720.0 / tabs.length;
+  for (int i = 0; i < tabs.length; i++) {
+    final x = tabWidth * i;
     if (page == i) {
-      box(x + 12, 1168, 156, 94, track, 22);
-      box(x + 64, 1152, 52, 6, accents[i]);
+      box(x + tabWidth / 2 - 48, 1168, 96, 94, track, 22);
+      box(x + tabWidth / 2 - 26, 1152, 52, 6, accents[i]);
     }
-    label(tabs[i], x + 60, 1196, 29, page == i ? accents[i] : muted);
+    final textWidth = tabs[i] == 'CPU' ? 48.0 : 46.0;
+    label(tabs[i], x + (tabWidth - textWidth) / 2, 1196, 23, page == i ? accents[i] : muted);
   }
 
   final picture = rec.endRecording();
@@ -379,10 +392,21 @@ Future<void> main() async {
   sample();
   history.clear();
   memoryHistory.clear();
+  tetrisReset();
   await Future<void>.delayed(const Duration(milliseconds: 350));
   PlatformDispatcher.instance.onBeginFrame = draw;
   sample();
   Timer.periodic(const Duration(milliseconds: 32), input);
+  Timer.periodic(const Duration(milliseconds: 33), (_) {
+    if (page == 6) {
+      if (!tetrisPaused) {
+        tetrisAdvance(33);
+        PlatformDispatcher.instance.scheduleFrame();
+      }
+    } else if (page == 4 && running) {
+      PlatformDispatcher.instance.scheduleFrame();
+    }
+  });
   ProcessSignal.sigusr1.watch().listen((_) {
     selectPage(page + 1);
   });
@@ -391,4 +415,3 @@ Future<void> main() async {
   });
   Timer.periodic(const Duration(seconds: 1), (_) => sample());
 }
-
